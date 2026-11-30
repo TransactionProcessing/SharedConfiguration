@@ -12,42 +12,19 @@ The root private key is not part of the online data directory. Keep its two veri
 
 ## Create an online-state backup
 
-Run these commands in an elevated PowerShell session while the CA service is running. Use a controlled NTFS backup destination separate from the live `DataRoot`; do not store the backup under the live CA directory or on either of the two USBs dedicated to the offline root key. A different volume on the same disk is convenient, but will not protect against failure of that disk.
+Run the backup script from an elevated PowerShell session while the CA service is running. By default, the destination must be a local BitLocker-protected volume, separate from the live `DataRoot`; do not use either USB dedicated to the offline root key. A separate volume on the same physical disk protects against accidental changes to live data but not disk failure, so copy verified backups to a separately managed protected device or location.
 
 ```powershell
-$serviceName = 'StepCaDevelopment'
-$dataRoot = Join-Path $env:ProgramData 'Smallstep\DevelopmentCA'
-$backupRoot = 'E:\Smallstep\DevelopmentCA-Recovery'
-$backupPath = Join-Path $backupRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
-
-$service = Get-Service -Name $serviceName -ErrorAction Stop
-if ($service.Status -ne 'Running') { throw 'Start the CA service before creating a consistent backup.' }
-New-Item -ItemType Directory -Path $backupPath -Force | Out-Null
-Stop-Service -Name $serviceName -ErrorAction Stop
-try {
-    robocopy.exe $dataRoot $backupPath /E /COPY:DAT /DCOPY:DAT /R:2 /W:2 `
-        /XD (Join-Path $dataRoot 'logs') /XF 'ca-password' 'root_ca_key'
-    if ($LASTEXITCODE -ge 8) {
-        throw "CA data copy failed (robocopy exit $LASTEXITCODE). Do not use this backup."
-    }
-
-    & icacls.exe $backupPath /inheritance:r /grant:r `
-        '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Could not restrict backup folder permissions.' }
-
-    $manifestPath = Join-Path $backupPath 'backup-manifest.csv'
-    $fileHashes = @(Get-ChildItem -LiteralPath $backupPath -File -Recurse |
-        Get-FileHash -Algorithm SHA256)
-    $fileHashes |
-        Select-Object Hash, @{ Name = 'RelativePath'; Expression = { $_.Path.Substring($backupPath.Length).TrimStart('\') } } |
-        Export-Csv -LiteralPath $manifestPath -NoTypeInformation
-}
-finally {
-    Start-Service -Name $serviceName -ErrorAction Stop
-}
+.\scripts\Backup-DevelopmentCa.ps1 -BackupRoot 'E:\Smallstep\DevelopmentCA-Recovery'
 ```
 
-Robocopy exit codes below 8 indicate the copy completed; still inspect its summary and confirm the manifest exists. The manifest contains paths and hashes, not key contents. Keep the backup and manifest together in the controlled backup location. Protect the encrypted key files and manifest from alteration or loss. The backup excludes logs, the plaintext CA passphrase file, and any file named `root_ca_key`.
+To skip the BitLocker check, pass `-SkipBitLockerCheck` only when another approved control protects the backup destination:
+
+```powershell
+.\scripts\Backup-DevelopmentCa.ps1 -BackupRoot 'E:\Smallstep\DevelopmentCA-Recovery' -SkipBitLockerCheck
+```
+
+The script checks BitLocker protection unless that switch is supplied, and always checks that the source and destination are separate. It stops the service for a consistent copy, excludes logs, `secrets\ca-password`, and any file named `root_ca_key`, restricts the backup ACL to Administrators and SYSTEM, writes a SHA-256 manifest, and restarts the service. If copying fails, it reports an error and still attempts to restart the service. Backups are timestamped; the script does not delete older backups. Set a retention period for the destination and remove old copies only after a newer backup has been verified. The manifest contains paths and hashes, not key contents.
 
 Verify a backup before relying on it:
 
@@ -67,7 +44,6 @@ foreach ($entry in $entries) {
 ```
 
 Do not delete or overwrite an older known-good backup until the new backup has been checked. A recovery exercise should be performed in a separate test location before relying on a backup.
-
 ## Restore the online CA
 
 1. Keep both root-key USB devices disconnected. They are not needed to restore the existing intermediate CA.

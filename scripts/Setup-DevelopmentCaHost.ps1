@@ -437,6 +437,15 @@ if ($existingService) {
         if ($existingService.Status -eq 'Running') {
             & $winswPath stop
             if ($LASTEXITCODE -ne 0) { throw 'Could not stop the existing CA service to apply the configuration.' }
+
+            $stopDeadline = (Get-Date).AddSeconds(60)
+            do {
+                Start-Sleep -Seconds 1
+                $serviceStatus = (Get-Service -Name $serviceName).Status
+            } while ($serviceStatus -ne 'Stopped' -and (Get-Date) -lt $stopDeadline)
+            if ($serviceStatus -ne 'Stopped') {
+                throw "Existing CA service did not reach Stopped state before the restart. Check $logsPath."
+            }
         }
         Write-JsonFile -Path $caConfigPath -Value $existingConfig
     }
@@ -445,8 +454,12 @@ if ($existingService) {
         & $winswPath start
         if ($LASTEXITCODE -ne 0) { throw "Could not start existing service; WinSW exit code $LASTEXITCODE." }
     }
-    Start-Sleep -Seconds 5
-    if ((Get-Service -Name $serviceName).Status -ne 'Running') {
+    $startDeadline = (Get-Date).AddSeconds(30)
+    do {
+        Start-Sleep -Seconds 1
+        $serviceStatus = (Get-Service -Name $serviceName).Status
+    } while ($serviceStatus -ne 'Running' -and (Get-Date) -lt $startDeadline)
+    if ($serviceStatus -ne 'Running') {
         throw "Existing CA service is not running. Check $logsPath."
     }
     & $stepExe ca health --ca-url "https://localhost:$Port" --root $rootCertificatePath

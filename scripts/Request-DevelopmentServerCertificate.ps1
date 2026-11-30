@@ -20,8 +20,14 @@ param(
     [string] $OutputDirectory,
 
     [Parameter()]
+    [switch] $ForceOverwrite,
+
+    [Parameter()]
     [ValidateRange(1, 65535)]
     [int] $CaPort = 8000,
+
+    [Parameter()]
+    [string] $CertificateDuration = '24h',
 
     [Parameter()]
     [ValidatePattern('^\d+\.\d+\.\d+$')]
@@ -98,17 +104,28 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The supplied intermediate certificate does not chain to the bootstrapped root.' }
     $destination = [IO.Path]::GetFullPath($OutputDirectory)
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
-    $certificatePath = Join-Path $destination 'server.crt'
-    $keyPath = Join-Path $destination 'server.key'
-    $pfxPath = Join-Path $destination 'server.pfx'
-    if ((Test-Path $certificatePath) -or (Test-Path $keyPath) -or (Test-Path $pfxPath)) {
+    $finalCertificatePath = Join-Path $destination 'server.crt'
+    $finalKeyPath = Join-Path $destination 'server.key'
+    $finalPfxPath = Join-Path $destination 'server.pfx'
+    if ((Test-Path -LiteralPath $finalCertificatePath -PathType Container) -or
+        (Test-Path -LiteralPath $finalKeyPath -PathType Container) -or
+        (Test-Path -LiteralPath $finalPfxPath -PathType Container)) {
+        throw "An output path is a directory in $destination; move it before requesting a certificate."
+    }
+    if (-not $ForceOverwrite -and ((Test-Path $finalCertificatePath) -or (Test-Path $finalKeyPath) -or (Test-Path $finalPfxPath))) {
         throw "Refusing to overwrite an existing certificate or key in $destination. Move or back them up first."
     }
+
+    $stagingDirectory = Join-Path $temporaryDirectory 'issued-certificate'
+    New-Item -ItemType Directory -Path $stagingDirectory | Out-Null
+    $certificatePath = Join-Path $stagingDirectory 'server.crt'
+    $keyPath = Join-Path $stagingDirectory 'server.key'
+    $pfxPath = Join-Path $stagingDirectory 'server.pfx'
     $outputFiles = @($certificatePath, $keyPath, $pfxPath)
 
     $issueArgs = @('ca', 'certificate', $ServerIpAddress, $certificatePath, $keyPath,
         '--provisioner', 'acme', '--ca-url', $caUrl, '--root', $rootCertificatePath,
-        '--san', $ServerIpAddress)
+        '--san', $ServerIpAddress, "--not-after=$CertificateDuration")
     if ($AcmeChallengeMode -eq 'webroot') { $issueArgs += @('--webroot', $AcmeWebRoot) }
     Write-Host "Requesting an ACME certificate for IP SAN $ServerIpAddress."
     if ($AcmeChallengeMode -eq 'standalone') {
@@ -140,6 +157,28 @@ try {
         $acl.AddAccessRule($serviceRule)
     }
     Set-Acl -LiteralPath $protectedFile -AclObject $acl
+
+    if ($ForceOverwrite) {
+        Move-Item -LiteralPath $certificatePath -Destination $finalCertificatePath -Force
+        if ($OutputFormat -eq 'pfx') {
+            Move-Item -LiteralPath $pfxPath -Destination $finalPfxPath -Force
+            Remove-Item -LiteralPath $finalKeyPath -Force -ErrorAction SilentlyContinue
+        }
+        else {
+            Move-Item -LiteralPath $keyPath -Destination $finalKeyPath -Force
+            Remove-Item -LiteralPath $finalPfxPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+    else {
+        Move-Item -LiteralPath $certificatePath -Destination $finalCertificatePath
+        if ($OutputFormat -eq 'pfx') {
+            Move-Item -LiteralPath $pfxPath -Destination $finalPfxPath
+        }
+        else {
+            Move-Item -LiteralPath $keyPath -Destination $finalKeyPath
+        }
+    }
+
     if ($OutputFormat -eq 'pfx') {
         Write-Host "Certificate and password-protected PFX created in $destination. Configure the service with the PFX password from your secret store." -ForegroundColor Green
     }
