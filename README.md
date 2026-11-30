@@ -38,13 +38,17 @@ The release workflow requires Docker Hub credentials and configured staging and 
 
 ## Development CA operations
 
+The end-to-end Windows CA setup and operations sequence is documented in [Development CA deployment and operations](docs/DevelopmentCa-Deployment-Operations.md). It links initial host setup, trust distribution, issuance and renewal, monitoring, backup/restore, and troubleshooting.
+
 The development step-ca recovery procedure is documented in [Development CA recovery](docs/DevelopmentCa-Recovery.md). It covers backing up and restoring the online CA state; key rotation is not covered there.
+
+Planned intermediate and root certificate rotation, including client trust overlap, validation, rollback, outage handling, and revocation caveats, is documented in [Development CA rotation](docs/DevelopmentCa-Rotation.md). Rehearse the procedures before using them on the live development CA.
 
 Service crash recovery testing and a state-preserving uninstall/rollback procedure are documented in [Development CA service operations](docs/DevelopmentCa-Service-Operations.md).
 
 The CA's HTTPS listener, DNS issuance allow-list, ACME provisioner, certificate lifetimes, and network exposure caveat are documented in [Development CA issuance policy](docs/DevelopmentCa-Issuance-Policy.md).
 
-Reusable client trust installation, HTTPS validation, Docker image trust, and server certificate issuance scripts are documented in [Development CA client setup](docs/DevelopmentCa-Client-Setup.md).
+Reusable client trust installation, HTTPS validation, Docker image trust, server certificate issuance, and unattended ACME PEM renewal scripts are documented in [Development CA client setup](docs/DevelopmentCa-Client-Setup.md).
 
 Run `scripts/Test-DevelopmentCa.ps1` on the development server before upgrading an application service. Copy the public `root_ca.crt` and `intermediate_ca.crt` from `C:\ProgramData\Smallstep\DevelopmentCA\certs` on the CA host to the development server, then run:
 
